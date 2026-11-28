@@ -15,6 +15,7 @@ Windows-Desktop-App (Tauri 2): Lege für jedes Projekt einen **Space** an und f�
 - Erkennung verschobener oder gelöschter Originale („Nicht gefunden“) und **Neu verknüpfen**.
 - **Netzwerkordner:** UNC-Pfade (`\\server\freigabe\…`) und verbundene Netzlaufwerke (`Z:\…`) werden erkannt und als „Netzwerk · server\freigabe“ angezeigt. `Z:\a.pdf` und `\\server\freigabe\a.pdf` gelten als dieselbe Datei.
 - Ist eine Freigabe nicht erreichbar (VPN aus, NAS im Ruhezustand), zeigt die App **„Offline“** statt „Nicht gefunden“ und friert nicht ein. Alle Dateisystem-Prüfungen laufen im Hintergrund, mit 2 s Timeout pro Freigabe. Das Ergebnis wird 30 s zwischengespeichert.
+- **Nach Dateiart gruppieren:** Ein Schalter in der Werkzeugleiste ordnet die Elemente automatisch in Gruppen ein: Ordner, PDF, Dokumente, Tabellen, Präsentationen, Bilder & Grafiken, Videos, Audio, E-Mails, Archive, Code & Daten, Programme & Verknüpfungen, Sonstige. Gruppen lassen sich einzeln oder alle auf einmal auf- und zuklappen und komplett auswählen. Filter und Sortierung gelten innerhalb der Gruppen. Die Zuordnung der Dateiendungen steht in `src/filetypes.ts`.
 - Filtern/Sortieren innerhalb eines Space, Suche über alle Spaces („In welchem Projekt war diese Datei?“).
 - Doppelte Pfade werden erkannt, unter Windows ohne Beachtung der Groß-/Kleinschreibung.
 - Helles und dunkles Design, je nach Windows-Einstellung.
@@ -45,4 +46,5 @@ Ohne lokale Toolchain baut der GitHub-Workflow **Windows build** bei jedem Push 
 | `src-tauri/src/lib.rs` | Tauri-Commands: CRUD, Suche, Öffnen/Explorer, Herkunftsort |
 | `src/api.ts` | Typisierte Wrapper um `invoke` |
 | `src/main.ts` | UI (Vanilla TS), Drag & Drop, Dialoge |
+| `src/filetypes.ts` | Dateiart-Kategorien für die Gruppierung |
 | `src/styles.css` | Styles inkl. Dark Mode |
