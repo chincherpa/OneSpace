@@ -1,10 +1,28 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { api, type ItemView, type Probe, type SearchHit, type SpaceHealth, type SpaceSummary, type SpaceView } from "./api";
+import { categoryOf, groupByCategory } from "./filetypes";
 
 const COLORS = ["#4f7cff", "#16a37f", "#e2683c", "#a35bd6", "#d4a017", "#d6457a", "#2e9bc4", "#6b7a8f"];
 
 type SortKey = "added" | "name" | "location" | "modified";
+
+function loadPref<T>(key: string, fallback: T): T {
+  try {
+    const v = localStorage.getItem(key);
+    return v == null ? fallback : (JSON.parse(v) as T);
+  } catch {
+    return fallback;
+  }
+}
+
+function savePref(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* storage unavailable */
+  }
+}
 
 const state = {
   spaces: [] as SpaceSummary[],
@@ -22,6 +40,10 @@ const state = {
   /** File-system state per path; filled asynchronously so the UI never waits on slow shares. */
   probes: new Map<string, Probe>(),
   health: new Map<string, SpaceHealth>(),
+  /** Group the item list by file type (see filetypes.ts). */
+  groupByType: loadPref<boolean>("onespace.groupByType", false),
+  /** Collapsed file-type groups, by category id. */
+  collapsed: new Set<string>(loadPref<string[]>("onespace.collapsedGroups", [])),
 };
 
 type ItemStatus = Probe["status"] | "unknown";
@@ -181,16 +203,25 @@ async function copyPaths(paths: string[]) {
   toast(paths.length === 1 ? "Pfad kopiert." : `${paths.length} Pfade kopiert.`);
 }
 
+/** Filtered and sorted items in display order: grouped by file type if enabled. */
+function displayedItems(): ItemView[] {
+  if (!state.current) return [];
+  const items = sortedItems(state.current.items);
+  return state.groupByType ? groupByCategory(items).flatMap((g) => g.items) : items;
+}
+
 /** Paths of the selection, in the order shown. */
 function selectedPaths(): string[] {
-  if (!state.current) return [];
-  return sortedItems(state.current.items)
+  return displayedItems()
     .filter((i) => state.selected.has(i.id))
     .map((i) => i.path);
 }
 
 function selectRow(id: string, ev: MouseEvent) {
-  const visible = state.current ? sortedItems(state.current.items).map((i) => i.id) : [];
+  // Range selection only spans rows that are actually visible (not in collapsed groups).
+  const visible = displayedItems()
+    .filter((i) => !state.groupByType || !state.collapsed.has(categoryOf(i).id))
+    .map((i) => i.id);
   if (ev.shiftKey && state.anchor && visible.includes(state.anchor)) {
     const [a, b] = [visible.indexOf(state.anchor), visible.indexOf(id)].sort((x, y) => x - y);
     if (!ev.ctrlKey) state.selected.clear();
@@ -333,7 +364,11 @@ function metaFor(i: ItemView): string {
   }
 }
 
-function svg(name: "open" | "reveal" | "edit" | "remove" | "trash" | "copy" | "path" | "network" | "offline"): string {
+type IconName =
+  | "open" | "reveal" | "edit" | "remove" | "trash" | "copy" | "path" | "network" | "offline"
+  | "group" | "expand" | "collapse";
+
+function svg(name: IconName): string {
   const paths = {
     open: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
     reveal: "M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM10 13h6M13 10l3 3-3 3",
@@ -344,8 +379,36 @@ function svg(name: "open" | "reveal" | "edit" | "remove" | "trash" | "copy" | "p
     network: "M12 3v6M5 21h14M12 15v6M4 9h16v6H4z",
     offline: "M3 3l18 18M8.5 8.5A5 5 0 0 0 7 18h10M17.7 13.1A4 4 0 0 0 12.6 8M10 5.3A6 6 0 0 1 18 10",
     trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",
+    group: "M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v4H4zM14 15h6v4h-6z",
+    expand: "M7 9l5-5 5 5M7 15l5 5 5-5",
+    collapse: "M7 4l5 5 5-5M7 20l5-5 5 5",
   };
   return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
+}
+
+function renderItemList(items: ItemView[]): string {
+  if (!items.length) return `<ul class="items"><li class="no-match">Keine Treffer.</li></ul>`;
+  if (!state.groupByType) return `<ul class="items">${items.map(renderItem).join("")}</ul>`;
+  return groupByCategory(items)
+    .map(({ category: c, items: group }) => {
+      const collapsed = state.collapsed.has(c.id);
+      const selected = group.filter((i) => state.selected.has(i.id)).length;
+      return `
+      <section class="group ${collapsed ? "collapsed" : ""}" data-group="${c.id}">
+        <div class="group-header">
+          <button class="group-toggle" data-action="toggle-group" data-group="${c.id}" aria-expanded="${!collapsed}">
+            <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            <span class="dot" style="background:${c.color}"></span>
+            <span class="group-label">${esc(c.label)}</span>
+            <span class="count">${group.length}</span>
+            ${selected ? `<span class="group-selected">${selected} ausgewählt</span>` : ""}
+          </button>
+          <button class="btn small ghost" data-action="select-group" data-group="${c.id}" title="Alle Elemente dieser Gruppe auswählen">Auswählen</button>
+        </div>
+        ${collapsed ? "" : `<ul class="items">${group.map(renderItem).join("")}</ul>`}
+      </section>`;
+    })
+    .join("");
 }
 
 function renderSpace(s: SpaceView): string {
@@ -397,8 +460,17 @@ function renderSpace(s: SpaceView): string {
                  .map(([k, l]) => `<option value="${k}" ${state.sort === k ? "selected" : ""}>${l}</option>`)
                  .join("")}
              </select>
+             <button class="btn toggle ${state.groupByType ? "on" : ""}" data-action="toggle-grouping"
+                     aria-pressed="${state.groupByType}" title="Elemente nach Dateiart gruppieren">${svg("group")} Nach Dateiart</button>
+             ${
+               state.groupByType
+                 ? `<button class="icon-btn" data-action="toggle-all-groups" title="${
+                     state.collapsed.size ? "Alle Gruppen aufklappen" : "Alle Gruppen zuklappen"
+                   }">${svg(state.collapsed.size ? "expand" : "collapse")}</button>`
+                 : ""
+             }
            </div>
-           <ul class="items">${items.map(renderItem).join("") || `<li class="no-match">Keine Treffer.</li>`}</ul>`
+           ${renderItemList(items)}`
         : `<div class="dropzone-empty">
              <div class="big">Dateien und Ordner hierher ziehen</div>
              <p>Aus Dokumente, Downloads, OneDrive, Desktop oder einem anderen Projektordner.
@@ -547,6 +619,30 @@ app.addEventListener("click", async (ev) => {
     case "clear-selection":
       state.selected.clear();
       return render();
+    case "toggle-grouping":
+      state.groupByType = !state.groupByType;
+      savePref("onespace.groupByType", state.groupByType);
+      return render();
+    case "toggle-group": {
+      const g = btn.dataset.group!;
+      if (!state.collapsed.delete(g)) state.collapsed.add(g);
+      savePref("onespace.collapsedGroups", [...state.collapsed]);
+      return render();
+    }
+    case "toggle-all-groups": {
+      if (state.collapsed.size) state.collapsed.clear();
+      else if (s) s.items.forEach((i) => state.collapsed.add(categoryOf(i).id));
+      savePref("onespace.collapsedGroups", [...state.collapsed]);
+      return render();
+    }
+    case "select-group": {
+      const ids = sortedItems(s?.items ?? []).filter((i) => categoryOf(i).id === btn.dataset.group).map((i) => i.id);
+      const all = ids.every((id) => state.selected.has(id));
+      // Clicking again on a fully selected group deselects it.
+      ids.forEach((id) => (all ? state.selected.delete(id) : state.selected.add(id)));
+      if (!all) state.anchor = ids[0] ?? state.anchor;
+      return render();
+    }
     case "reveal":
       return void guard(api.revealPath(row!.dataset.path!));
     case "edit":
