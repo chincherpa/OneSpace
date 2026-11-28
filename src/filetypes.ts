@@ -10,24 +10,11 @@ export interface FileCategory {
 
 export const CATEGORIES: FileCategory[] = [
   { id: "folder", label: "Ordner", color: "#e8b84a", extensions: [] },
-  { id: "pdf", label: "PDF", color: "#d6453d", extensions: ["pdf"] },
   {
     id: "document",
     label: "Dokumente",
     color: "#2f62c8",
-    extensions: ["doc", "docx", "docm", "dot", "dotx", "odt", "rtf", "txt", "md", "pages", "tex", "log"],
-  },
-  {
-    id: "spreadsheet",
-    label: "Tabellen",
-    color: "#1d8f4e",
-    extensions: ["xls", "xlsx", "xlsm", "xlsb", "xlt", "xltx", "ods", "csv", "tsv", "numbers"],
-  },
-  {
-    id: "presentation",
-    label: "Präsentationen",
-    color: "#d2632b",
-    extensions: ["ppt", "pptx", "pptm", "pps", "ppsx", "pot", "potx", "odp", "key"],
+    extensions: ["pdf", "doc", "docx", "docm", "dot", "dotx", "odt", "rtf", "txt", "md", "pages", "tex", "log", "xls", "xlsx", "xlsm", "xlsb", "xlt", "xltx", "ods", "csv", "tsv", "ppt", "pptx", "pptm", "pps", "ppsx", "pot", "potx", "odp", "key"],
   },
   {
     id: "image",
