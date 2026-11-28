@@ -58,7 +58,7 @@ export const CATEGORIES: FileCategory[] = [
     id: "app",
     label: "Programme & Verknüpfungen",
     color: "#6b7a8f",
-    extensions: ["exe", "msi", "lnk", "url", "appref-ms", "dll", "jar", "app", "dmg"],
+    extensions: ["bat", "exe", "msi", "lnk", "url", "appref-ms", "dll", "jar", "app", "dmg"],
   },
   { id: "other", label: "Sonstige", color: "#6b7a8f", extensions: [] },
 ];
