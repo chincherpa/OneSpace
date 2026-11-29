@@ -418,12 +418,19 @@ function renderSidebar(): string {
     </aside>`;
 }
 
+/** Stable color per tag (case-insensitive), picked from the space palette; as inline `--c`. */
+function tagColor(tag: string): string {
+  let h = 0;
+  for (const ch of tag.toLowerCase()) h = (Math.imul(h, 31) + ch.codePointAt(0)!) | 0;
+  return `--c:${COLORS[Math.abs(h) % COLORS.length]}`;
+}
+
 function tagChips(tags: string[]): string {
   if (!tags.length) return "";
   return `<div class="item-tags">${tags
     .map(
       (t) => `<button class="tag ${state.activeTag?.toLowerCase() === t.toLowerCase() && !state.current ? "active" : ""}"
-                      data-action="goto-tag" data-tag="${esc(t)}" title="Alle Elemente mit diesem Tag">#${esc(t)}</button>`,
+                      style="${tagColor(t)}" data-action="goto-tag" data-tag="${esc(t)}" title="Alle Elemente mit diesem Tag">#${esc(t)}</button>`,
     )
     .join("")}</div>`;
 }
@@ -438,7 +445,7 @@ function tagEditor(i: ItemView): string {
     ${
       suggestions.length
         ? `<div class="tag-suggestions">${suggestions
-            .map((t) => `<button type="button" class="tag" data-action="suggest-tag" data-tag="${esc(t.name)}">+ ${esc(t.name)}</button>`)
+            .map((t) => `<button type="button" class="tag" style="${tagColor(t.name)}" data-action="suggest-tag" data-tag="${esc(t.name)}">+ ${esc(t.name)}</button>`)
             .join("")}</div>`
         : ""
     }`;
@@ -652,7 +659,7 @@ function renderDashboard(): string {
   const active = state.activeTag?.toLowerCase();
   const pills = state.tags
     .map(
-      (t) => `<button class="tag-pill ${t.name.toLowerCase() === active ? "active" : ""}" data-action="toggle-tag" data-tag="${esc(t.name)}">
+      (t) => `<button class="tag-pill ${t.name.toLowerCase() === active ? "active" : ""}" style="${tagColor(t.name)}" data-action="toggle-tag" data-tag="${esc(t.name)}">
                 ${svg("tag")}<span>${esc(t.name)}</span><span class="count">${t.count}</span>
               </button>`,
     )
@@ -678,7 +685,7 @@ function renderDashboard(): string {
     }
     ${
       state.activeTag
-        ? `<h2 class="tag-heading">${svg("tag")} ${esc(state.activeTag)}
+        ? `<h2 class="tag-heading" style="${tagColor(state.activeTag)}">${svg("tag")} ${esc(state.activeTag)}
              <span class="count">${state.tagHits.length} Element${state.tagHits.length === 1 ? "" : "e"}</span>
            </h2>
            ${listControls(`In „${state.activeTag}“ filtern…`)}
@@ -756,7 +763,10 @@ function renderMain(): string {
 
 function render() {
   const focusedId = document.activeElement?.id;
-  const selStart = (document.activeElement as HTMLInputElement | null)?.selectionStart ?? null;
+  const active = document.activeElement as HTMLInputElement | null;
+  const selStart = active?.selectionStart ?? null;
+  const selEnd = active?.selectionEnd ?? selStart;
+  const selDir = active?.selectionDirection ?? undefined;
   app.innerHTML = `
     ${renderSidebar()}
     <main class="main">${renderMain()}</main>
@@ -775,7 +785,7 @@ function render() {
     const el = document.getElementById(focusedId) as HTMLInputElement | null;
     if (el) {
       el.focus();
-      if (selStart != null && "setSelectionRange" in el) el.setSelectionRange(selStart, selStart);
+      if (selStart != null && "setSelectionRange" in el) el.setSelectionRange(selStart, selEnd ?? selStart, selDir);
     }
   }
   if (state.creating) document.getElementById("create-name")?.focus();
@@ -856,8 +866,18 @@ async function changeLocation(dir: string | null) {
 
 let lastSelect = { id: "", at: 0 };
 
+// Where the last press started. Selecting text in a field and releasing the mouse outside it
+// fires `click` on a common ancestor (e.g. the item row); that must not act as a click.
+let pressedField: Element | null = null;
+app.addEventListener("mousedown", (ev) => {
+  pressedField = (ev.target as HTMLElement).closest("input, textarea");
+});
+
 app.addEventListener("click", async (ev) => {
   const target = ev.target as HTMLElement;
+  const fromField = pressedField;
+  pressedField = null;
+  if (fromField && ev.detail > 0 && !fromField.contains(target)) return;
   if (state.colorPicker && !target.closest(".color-popover, [data-action='pick-color']")) {
     state.colorPicker = null;
     render();
