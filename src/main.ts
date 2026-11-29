@@ -11,6 +11,7 @@ import {
   type StorageInfo,
   type TagCount,
 } from "./api";
+import { categoryOf, groupByCategory } from "./filetypes";
 
 const COLORS = [
   "#4f7cff", "#2e9bc4", "#16a37f", "#5f9e2f", "#d4a017", "#e2683c",
@@ -49,6 +50,24 @@ function applyTheme(theme: Theme) {
 
 const isDark = () => (state.theme === "system" ? darkQuery.matches : state.theme === "dark");
 
+/** JSON-valued preferences (booleans, lists); `key` is the full localStorage key. */
+function loadPref<T>(key: string, fallback: T): T {
+  try {
+    const v = localStorage.getItem(key);
+    return v == null ? fallback : (JSON.parse(v) as T);
+  } catch {
+    return fallback;
+  }
+}
+
+function saveJsonPref(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 const state = {
   spaces: [] as SpaceSummary[],
   current: null as SpaceView | null,
@@ -79,6 +98,10 @@ const state = {
   /** File-system state per path; filled asynchronously so the UI never waits on slow shares. */
   probes: new Map<string, Probe>(),
   health: new Map<string, SpaceHealth>(),
+  /** Group the item list by file type (see filetypes.ts). */
+  groupByType: loadPref<boolean>("onespace.groupByType", false),
+  /** Collapsed file-type groups, by category id. */
+  collapsed: new Set<string>(loadPref<string[]>("onespace.collapsedGroups", [])),
 };
 
 type ItemStatus = Probe["status"] | "unknown";
@@ -266,15 +289,27 @@ async function copyPaths(paths: string[]) {
   toast(paths.length === 1 ? "Pfad kopiert." : `${paths.length} Pfade kopiert.`);
 }
 
+/** Filtered and sorted items in display order: grouped by file type if enabled. */
+function displayedItems(): ItemView[] {
+  const items = sortedItems(listItems());
+  return isGrouped() ? groupByCategory(items).flatMap((g) => g.items) : items;
+}
+
+/** Grouping by file type applies to the space view only. */
+const isGrouped = () => state.groupByType && !!state.current && !state.globalQuery;
+
 /** Paths of the selection, in the order shown. */
 function selectedPaths(): string[] {
-  return sortedItems(listItems())
+  return displayedItems()
     .filter((i) => state.selected.has(i.id))
     .map((i) => i.path);
 }
 
 function selectRow(id: string, ev: MouseEvent) {
-  const visible = sortedItems(listItems()).map((i) => i.id);
+  // Range selection only spans rows that are actually visible (not in collapsed groups).
+  const visible = displayedItems()
+    .filter((i) => !isGrouped() || !state.collapsed.has(categoryOf(i).id))
+    .map((i) => i.id);
   if (ev.shiftKey && state.anchor && visible.includes(state.anchor)) {
     const [a, b] = [visible.indexOf(state.anchor), visible.indexOf(id)].sort((x, y) => x - y);
     if (!ev.ctrlKey) state.selected.clear();
@@ -534,7 +569,7 @@ function metaFor(i: ItemView): string {
 
 type IconName =
   | "open" | "reveal" | "edit" | "remove" | "trash" | "copy" | "path" | "network" | "offline" | "grid" | "tag"
-  | "sun" | "moon" | "gear" | "folder";
+  | "sun" | "moon" | "gear" | "folder" | "group" | "expand" | "collapse";
 
 function svg(name: IconName): string {
   const paths = {
@@ -553,12 +588,15 @@ function svg(name: IconName): string {
     moon: "M20 14.5A8 8 0 1 1 9.5 4 6.5 6.5 0 0 0 20 14.5z",
     gear: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4L6.6 11a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 1.7-1l2.4 1 2-3.4z",
     folder: "M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2h8.4A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z",
+    group: "M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v4H4zM14 15h6v4h-6z",
+    expand: "M7 9l5-5 5 5M7 15l5 5 5-5",
+    collapse: "M7 4l5 5 5-5M7 20l5-5 5 5",
   };
   return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 }
 
-/** Selection bar, filter and sort; shared by the space view and the dashboard's tag view. */
-function listControls(filterPlaceholder: string): string {
+/** Selection bar, filter and sort (plus file-type grouping in a space); shared by the space view and the dashboard's tag view. */
+function listControls(filterPlaceholder: string, grouping = false): string {
   return `${
     state.selected.size
       ? `<div class="selection-bar">
@@ -584,7 +622,45 @@ function listControls(filterPlaceholder: string): string {
          .map(([k, l]) => `<option value="${k}" ${state.sort === k ? "selected" : ""}>${l}</option>`)
          .join("")}
      </select>
+     ${
+       grouping
+         ? `<button class="btn toggle ${state.groupByType ? "on" : ""}" data-action="toggle-grouping"
+                    aria-pressed="${state.groupByType}" title="Elemente nach Dateiart gruppieren">${svg("group")} Nach Dateiart</button>
+            ${
+              state.groupByType
+                ? `<button class="icon-btn" data-action="toggle-all-groups" title="${
+                    state.collapsed.size ? "Alle Gruppen aufklappen" : "Alle Gruppen zuklappen"
+                  }">${svg(state.collapsed.size ? "expand" : "collapse")}</button>`
+                : ""
+            }`
+         : ""
+     }
    </div>`;
+}
+
+function renderItemList(items: ItemView[], spaceId: string): string {
+  if (!items.length) return `<ul class="items"><li class="no-match">Keine Treffer.</li></ul>`;
+  if (!state.groupByType) return `<ul class="items">${items.map((i) => renderItem(i, spaceId)).join("")}</ul>`;
+  return groupByCategory(items)
+    .map(({ category: c, items: group }) => {
+      const collapsed = state.collapsed.has(c.id);
+      const selected = group.filter((i) => state.selected.has(i.id)).length;
+      return `
+      <section class="group ${collapsed ? "collapsed" : ""}" data-group="${c.id}">
+        <div class="group-header">
+          <button class="group-toggle" data-action="toggle-group" data-group="${c.id}" aria-expanded="${!collapsed}">
+            <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            <span class="dot" style="background:${c.color}"></span>
+            <span class="group-label">${esc(c.label)}</span>
+            <span class="count">${group.length}</span>
+            ${selected ? `<span class="group-selected">${selected} ausgewählt</span>` : ""}
+          </button>
+          <button class="btn small ghost" data-action="select-group" data-group="${c.id}" title="Alle Elemente dieser Gruppe auswählen">Auswählen</button>
+        </div>
+        ${collapsed ? "" : `<ul class="items">${group.map((i) => renderItem(i, spaceId)).join("")}</ul>`}
+      </section>`;
+    })
+    .join("");
 }
 
 function renderSpace(s: SpaceView): string {
@@ -613,8 +689,8 @@ function renderSpace(s: SpaceView): string {
     </div>
     ${
       s.items.length
-        ? `${listControls("In diesem Space filtern…")}
-           <ul class="items">${items.map((i) => renderItem(i, s.id)).join("") || `<li class="no-match">Keine Treffer.</li>`}</ul>`
+        ? `${listControls("In diesem Space filtern…", true)}
+           ${renderItemList(items, s.id)}`
         : `<div class="dropzone-empty">
              <div class="big">Dateien und Ordner hierher ziehen</div>
              <p>Aus Dokumente, Downloads, OneDrive, Desktop oder einem anderen Projektordner.
@@ -997,6 +1073,30 @@ app.addEventListener("click", async (ev) => {
     case "clear-selection":
       state.selected.clear();
       return render();
+    case "toggle-grouping":
+      state.groupByType = !state.groupByType;
+      saveJsonPref("onespace.groupByType", state.groupByType);
+      return render();
+    case "toggle-group": {
+      const g = btn.dataset.group!;
+      if (!state.collapsed.delete(g)) state.collapsed.add(g);
+      saveJsonPref("onespace.collapsedGroups", [...state.collapsed]);
+      return render();
+    }
+    case "toggle-all-groups": {
+      if (state.collapsed.size) state.collapsed.clear();
+      else if (s) s.items.forEach((i) => state.collapsed.add(categoryOf(i).id));
+      saveJsonPref("onespace.collapsedGroups", [...state.collapsed]);
+      return render();
+    }
+    case "select-group": {
+      const ids = sortedItems(s?.items ?? []).filter((i) => categoryOf(i).id === btn.dataset.group).map((i) => i.id);
+      const all = ids.every((id) => state.selected.has(id));
+      // Clicking again on a fully selected group deselects it.
+      ids.forEach((id) => (all ? state.selected.delete(id) : state.selected.add(id)));
+      if (!all) state.anchor = ids[0] ?? state.anchor;
+      return render();
+    }
     case "reveal":
       return void guard(api.revealPath(row!.dataset.path!));
     case "locate":
