@@ -112,6 +112,7 @@ export const api = {
     invoke<void>("relink_item", { spaceId, itemId, newPath }),
   search: (query: string) => invoke<SearchHit[]>("search", { query }),
   listTags: () => invoke<TagCount[]>("list_tags"),
+  /** Empty tag: all items of all spaces. */
   itemsByTag: (tag: string) => invoke<SearchHit[]>("items_by_tag", { tag }),
   probe: (paths: string[]) => invoke<Probe[]>("probe", { paths }),
   spaceHealth: () => invoke<SpaceHealth[]>("space_health"),

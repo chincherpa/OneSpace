@@ -87,7 +87,7 @@ const state = {
   renaming: null as string | null,
   globalQuery: "",
   hits: [] as SearchHit[],
-  /** Dashboard: all tags, the chosen one and the items carrying it. */
+  /** Dashboard: all tags, the chosen one and the items carrying it (all items if none is chosen). */
   tags: [] as TagCount[],
   activeTag: null as string | null,
   tagHits: [] as SearchHit[],
@@ -200,8 +200,13 @@ async function loadTags() {
   state.tags = (await guard(api.listTags())) ?? [];
   const active = state.activeTag?.toLowerCase();
   if (active && !state.tags.some((t) => t.name.toLowerCase() === active)) state.activeTag = null;
-  state.tagHits = state.activeTag ? ((await guard(api.itemsByTag(state.activeTag))) ?? []) : [];
+  // Without a tag the dashboard lists every item; elsewhere nothing is needed (and nothing gets probed).
+  state.tagHits =
+    state.activeTag || onDashboard() ? ((await guard(api.itemsByTag(state.activeTag ?? ""))) ?? []) : [];
 }
+
+/** Main area shows the dashboard (no space, search or settings open). */
+const onDashboard = () => !state.current && !state.globalQuery && !state.settings;
 
 /** Opens the dashboard, optionally with a tag selected. */
 async function showDashboard(tag: string | null = state.activeTag) {
@@ -219,18 +224,21 @@ async function showDashboard(tag: string | null = state.activeTag) {
   void probeVisible();
 }
 
-/** Items of the list currently shown with full actions: a space or the dashboard's tag view. */
+/** Items of the list currently shown with full actions: a space or the dashboard's list (tag or all). */
 function listItems(): ItemView[] {
   if (state.globalQuery) return [];
   if (state.current) return state.current.items;
-  if (state.activeTag) return state.tagHits.map((h) => h.item);
+  if (!state.settings) return state.tagHits.map((h) => h.item);
   return [];
 }
 
 let probeSeq = 0;
 /** Checks existence/size/date of the visible items in the background. */
 async function probeVisible() {
-  const items = [...(state.current?.items ?? []), ...[...state.hits, ...state.tagHits].map((h) => h.item)];
+  const items = [
+    ...(state.current?.items ?? []),
+    ...[...state.hits, ...(onDashboard() ? state.tagHits : [])].map((h) => h.item),
+  ];
   const paths = [...new Set(items.filter((i) => i.kind !== "link").map((i) => i.path))];
   if (!paths.length) return;
   const seq = ++probeSeq;
@@ -801,18 +809,18 @@ function renderDashboard(): string {
            </div>`
     }
     ${
-      state.activeTag
-        ? `<h2 class="tag-heading" style="${tagColor(state.activeTag)}">${svg("tag")} ${esc(state.activeTag)}
+      state.tagHits.length || state.activeTag
+        ? `<h2 class="tag-heading" ${state.activeTag ? `style="${tagColor(state.activeTag)}"` : ""}>${
+             state.activeTag ? `${svg("tag")} ${esc(state.activeTag)}` : "Alle Elemente"
+           }
              <span class="count">${state.tagHits.length} Element${state.tagHits.length === 1 ? "" : "e"}</span>
            </h2>
-           ${listControls(`In „${state.activeTag}“ filtern…`)}
+           ${listControls(state.activeTag ? `In „${state.activeTag}“ filtern…` : "Alle Elemente filtern…")}
            <ul class="items">${
              items.map((i) => renderItem(i, byId.get(i.id)!.spaceId, byId.get(i.id))).join("") ||
              `<li class="no-match">Keine Treffer.</li>`
            }</ul>`
-        : state.tags.length
-          ? `<p class="hint">Wähle ein Tag, um alle Elemente damit zu sehen.</p>`
-          : ""
+        : ""
     }`;
 }
 

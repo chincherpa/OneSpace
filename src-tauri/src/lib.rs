@@ -494,7 +494,8 @@ fn list_tags(st: State<AppStore>) -> Result<Vec<TagCount>> {
     Ok(tag_counts(&lock(&st)?.data.spaces))
 }
 
-/// Items across all spaces that carry the given tag (case-insensitive).
+/// Items across all spaces that carry the given tag (case-insensitive). An empty tag
+/// returns every item of every space (dashboard without a selected tag).
 #[tauri::command]
 fn items_by_tag(st: State<AppStore>, tag: String) -> Result<Vec<SearchHit>> {
     let key = tag.trim().to_lowercase();
@@ -504,7 +505,7 @@ fn items_by_tag(st: State<AppStore>, tag: String) -> Result<Vec<SearchHit>> {
         .spaces
         .iter()
         .flat_map(|s| s.items.iter().map(move |i| (s, i)))
-        .filter(|(_, i)| i.tags.iter().any(|t| t.to_lowercase() == key))
+        .filter(|(_, i)| key.is_empty() || i.tags.iter().any(|t| t.to_lowercase() == key))
         .map(|(s, i)| SearchHit {
             space_id: s.id.clone(),
             space_name: s.name.clone(),
