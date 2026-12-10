@@ -132,6 +132,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
   padding: 7px 12px; cursor: pointer; white-space: nowrap;
 }
 .btn:hover { background: var(--hover); }
+.btn:disabled { opacity: .5; cursor: default; pointer-events: none; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn.primary:hover { filter: brightness(1.08); }
 .btn.small { padding: 4px 10px; font-size: 13px; }
@@ -314,8 +315,8 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 /* ---------- file-type groups ---------- */
-.btn.toggle { display: inline-flex; align-items: center; gap: 6px; }
-.btn.toggle svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.btn.toggle, .btn.with-icon { display: inline-flex; align-items: center; gap: 6px; }
+.btn.toggle svg, .btn.with-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
 .btn.toggle.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .btn.ghost { border-color: transparent; background: none; color: var(--muted); }
 .btn.ghost:hover { background: var(--hover); color: var(--text); }

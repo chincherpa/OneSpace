@@ -677,6 +677,8 @@ function listControls(filterPlaceholder: string, grouping = false): string {
             }`
          : ""
      }
+     <button class="btn with-icon" data-action="copy-all" ${displayedItems().length ? "" : "disabled"}
+             title="Alle Dateien der aktuellen Ansicht (inkl. Filter) in die Zwischenablage kopieren">${svg("copy")} Alle kopieren</button>
    </div>`;
 }
 
@@ -1116,6 +1118,9 @@ app.addEventListener("click", async (ev) => {
       return copyFiles(selectedPaths());
     case "copy-paths-selected":
       return copyPaths(selectedPaths());
+    case "copy-all":
+      // The dashboard can list the same file from several spaces: copy it once.
+      return copyFiles([...new Set(displayedItems().map((i) => i.path))]);
     case "select-all":
       listItems().forEach((i) => state.selected.add(i.id));
       return render();
