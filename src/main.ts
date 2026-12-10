@@ -1,7 +1,8 @@
-import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { listen } from "@tauri-apps/api/event";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import {
   api,
+  type AddResult,
   type ItemView,
   type Probe,
   type SearchHit,
@@ -10,6 +11,7 @@ import {
   type SpaceView,
   type StorageInfo,
   type TagCount,
+  type WebLink,
 } from "./api";
 import { categoryOf, groupByCategory } from "./filetypes";
 
@@ -105,7 +107,12 @@ const state = {
 };
 
 type ItemStatus = Probe["status"] | "unknown";
-const statusOf = (i: ItemView): ItemStatus => state.probes.get(i.path)?.status ?? "unknown";
+/** Links are never probed; they count as available. */
+const statusOf = (i: ItemView): ItemStatus =>
+  i.kind === "link" ? "ok" : (state.probes.get(i.path)?.status ?? "unknown");
+
+/** A stored web link (its path is the URL) rather than a file-system path. */
+const isUrl = (path: string) => /^https?:\/\//i.test(path);
 
 const app = document.getElementById("app")!;
 
@@ -142,6 +149,9 @@ const BADGES: Record<string, [string, string]> = {
 };
 
 function iconFor(item: ItemView): string {
+  if (item.kind === "link") {
+    return `<span class="icon link" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></svg></span>`;
+  }
   if (item.kind === "folder") {
     return `<span class="icon folder" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2h8.4A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"/></svg></span>`;
   }
@@ -220,7 +230,8 @@ function listItems(): ItemView[] {
 let probeSeq = 0;
 /** Checks existence/size/date of the visible items in the background. */
 async function probeVisible() {
-  const paths = [...new Set([...(state.current?.items ?? []), ...[...state.hits, ...state.tagHits].map((h) => h.item)].map((i) => i.path))];
+  const items = [...(state.current?.items ?? []), ...[...state.hits, ...state.tagHits].map((h) => h.item)];
+  const paths = [...new Set(items.filter((i) => i.kind !== "link").map((i) => i.path))];
   if (!paths.length) return;
   const seq = ++probeSeq;
   const res = await guard(api.probe(paths));
@@ -251,7 +262,16 @@ async function selectSpace(id: string) {
 
 async function addToSpace(spaceId: string, paths: string[]) {
   if (!paths.length) return;
-  const res = await guard(api.addPaths(spaceId, paths));
+  await reportAdded(spaceId, await guard(api.addPaths(spaceId, paths)));
+}
+
+/** Links dragged from a browser. */
+async function addLinksToSpace(spaceId: string, links: WebLink[]) {
+  if (!links.length) return;
+  await reportAdded(spaceId, await guard(api.addLinks(spaceId, links)));
+}
+
+async function reportAdded(spaceId: string, res: AddResult | undefined) {
   if (!res) return;
   const name = state.spaces.find((s) => s.id === spaceId)?.name ?? "Space";
   const parts = [`${res.added} hinzugefügt zu „${name}“`];
@@ -270,15 +290,19 @@ async function pickAndAdd(directory: boolean) {
   await addToSpace(state.current.id, Array.isArray(sel) ? sel : [sel]);
 }
 
+/** Copies the files themselves; links are not files, so a links-only selection copies the URLs as text. */
 async function copyFiles(paths: string[]) {
-  if (!paths.length) return;
-  const res = await guard(api.copyFiles(paths));
+  const files = paths.filter((p) => !isUrl(p));
+  const links = paths.length - files.length;
+  if (!files.length) return copyPaths(paths);
+  const res = await guard(api.copyFiles(files));
   if (!res) return;
   const what = res.copied === 1 ? "1 Element" : `${res.copied} Elemente`;
   toast(
     `${what} in die Zwischenablage kopiert. Mit Strg+V einfügen.` +
       (res.missing ? ` ${res.missing} nicht gefunden, übersprungen.` : "") +
-      (res.offline ? ` ${res.offline} offline (Netzwerk), übersprungen.` : ""),
+      (res.offline ? ` ${res.offline} offline (Netzwerk), übersprungen.` : "") +
+      (links ? ` ${links === 1 ? "1 Link" : `${links} Links`} übersprungen (mit Strg+Umschalt+C als Text kopieren).` : ""),
     res.missing || res.offline ? "err" : "ok",
   );
 }
@@ -286,7 +310,13 @@ async function copyFiles(paths: string[]) {
 async function copyPaths(paths: string[]) {
   if (!paths.length) return;
   if ((await guard(api.copyPaths(paths))) === undefined) return;
-  toast(paths.length === 1 ? "Pfad kopiert." : `${paths.length} Pfade kopiert.`);
+  const noun = paths.every(isUrl) ? ["Link", "Links"] : ["Pfad", "Pfade"];
+  toast(paths.length === 1 ? `${noun[0]} kopiert.` : `${paths.length} ${noun[1]} kopiert.`);
+}
+
+/** Files and folders open with their program, links in the default browser. */
+function openItem(path: string) {
+  void guard(isUrl(path) ? api.openUrl(path) : api.openPath(path));
 }
 
 /** Filtered and sorted items in display order: grouped by file type if enabled. */
@@ -339,8 +369,9 @@ function sortedItems(items: ItemView[]): ItemView[] {
     location: (a, b) => a.location.localeCompare(b.location, "de") || name(a).localeCompare(name(b), "de"),
     modified: (a, b) => (state.probes.get(b.path)?.modified ?? 0) - (state.probes.get(a.path)?.modified ?? 0),
   };
-  // Folders first, then the chosen order.
-  return list.sort((a, b) => (a.kind === b.kind ? cmp[state.sort](a, b) : a.kind === "folder" ? -1 : 1));
+  // Folders first, then files, then links; the chosen order within each.
+  const rank = { folder: 0, file: 1, link: 2 } as const;
+  return list.sort((a, b) => rank[a.kind] - rank[b.kind] || cmp[state.sort](a, b));
 }
 
 function healthBadges(h: SpaceHealth | undefined): string {
@@ -525,13 +556,15 @@ function renderItem(i: ItemView, spaceId: string, hit?: SearchHit): string {
       </div>
       <div class="item-actions">
         ${
-          st !== "missing"
-            ? `<button class="icon-btn" data-action="open" title="Öffnen">${svg("open")}</button>
-               <button class="icon-btn" data-action="copy" title="In Zwischenablage kopieren (Strg+C)">${svg("copy")}</button>
-               <button class="icon-btn" data-action="reveal" title="Im Explorer zeigen">${svg("reveal")}</button>`
-            : `<button class="btn small" data-action="relink" title="Neuen Speicherort wählen">Neu verknüpfen</button>`
+          i.kind === "link"
+            ? `<button class="icon-btn" data-action="open" title="Im Browser öffnen">${svg("open")}</button>`
+            : st !== "missing"
+              ? `<button class="icon-btn" data-action="open" title="Öffnen">${svg("open")}</button>
+                 <button class="icon-btn" data-action="copy" title="In Zwischenablage kopieren (Strg+C)">${svg("copy")}</button>
+                 <button class="icon-btn" data-action="reveal" title="Im Explorer zeigen">${svg("reveal")}</button>`
+              : `<button class="btn small" data-action="relink" title="Neuen Speicherort wählen">Neu verknüpfen</button>`
         }
-        <button class="icon-btn" data-action="copy-path" title="Pfad kopieren (Strg+Umschalt+C)">${svg("path")}</button>
+        <button class="icon-btn" data-action="copy-path" title="${i.kind === "link" ? "Link kopieren" : "Pfad kopieren"} (Strg+Umschalt+C)">${svg("path")}</button>
         <button class="icon-btn" data-action="edit" title="Bezeichnung, Notiz &amp; Tags">${svg("edit")}</button>
         <button class="icon-btn danger" data-action="remove" title="Aus Space entfernen (Original bleibt)">${svg("remove")}</button>
       </div>
@@ -549,6 +582,7 @@ function locChip(i: ItemView): string {
 }
 
 function metaFor(i: ItemView): string {
+  if (i.kind === "link") return "Weblink";
   const p = state.probes.get(i.path);
   switch (p?.status) {
     case undefined:
@@ -692,9 +726,10 @@ function renderSpace(s: SpaceView): string {
         ? `${listControls("In diesem Space filtern…", true)}
            ${renderItemList(items, s.id)}`
         : `<div class="dropzone-empty">
-             <div class="big">Dateien und Ordner hierher ziehen</div>
-             <p>Aus Dokumente, Downloads, OneDrive, Desktop oder einem anderen Projektordner.
-                OneSpace merkt sich nur den Pfad. Die Originale bleiben, wo sie sind.</p>
+             <div class="big">Dateien, Ordner und Links hierher ziehen</div>
+             <p>Aus Dokumente, Downloads, OneDrive, Desktop oder einem anderen Projektordner,
+                oder einen Link bzw. die Adresse einer Webseite aus dem Browser.
+                OneSpace merkt sich nur den Pfad bzw. Link. Die Originale bleiben, wo sie sind.</p>
              <div class="row">
                <button class="btn primary" data-action="add-files">Dateien wählen</button>
                <button class="btn" data-action="add-folder">Ordner wählen</button>
@@ -716,10 +751,16 @@ function renderSearch(): string {
         </div>
         ${spaceChip(h)}
         <div class="item-actions">
-          ${statusOf(h.item) !== "missing" ? `<button class="icon-btn" data-action="open" title="Öffnen">${svg("open")}</button>
-          <button class="icon-btn" data-action="copy" title="In Zwischenablage kopieren">${svg("copy")}</button>
-          <button class="icon-btn" data-action="reveal" title="Im Explorer zeigen">${svg("reveal")}</button>` : ""}
-          <button class="icon-btn" data-action="copy-path" title="Pfad kopieren">${svg("path")}</button>
+          ${
+            h.item.kind === "link"
+              ? `<button class="icon-btn" data-action="open" title="Im Browser öffnen">${svg("open")}</button>`
+              : statusOf(h.item) !== "missing"
+                ? `<button class="icon-btn" data-action="open" title="Öffnen">${svg("open")}</button>
+                   <button class="icon-btn" data-action="copy" title="In Zwischenablage kopieren">${svg("copy")}</button>
+                   <button class="icon-btn" data-action="reveal" title="Im Explorer zeigen">${svg("reveal")}</button>`
+                : ""
+          }
+          <button class="icon-btn" data-action="copy-path" title="${h.item.kind === "link" ? "Link kopieren" : "Pfad kopieren"}">${svg("path")}</button>
         </div>
       </li>`,
     )
@@ -830,7 +871,7 @@ function renderMain(): string {
       <p>Führe Dateien, Ordner und Ressourcen von überall auf deinem PC zusammen, ohne die Originale zu verschieben oder zu kopieren.</p>
       <ol>
         <li>Lege links einen Space an.</li>
-        <li>Ziehe Dateien und Ordner aus dem Explorer hinein.</li>
+        <li>Ziehe Dateien und Ordner aus dem Explorer oder Links aus dem Browser hinein.</li>
         <li>Öffne sie später direkt aus dem Space. Die Originale bleiben in Dokumente, Downloads oder OneDrive.</li>
       </ol>
       <button class="btn primary" data-action="new-space">+ Ersten Space anlegen</button>
@@ -852,7 +893,7 @@ function render() {
           state.dropTarget || state.current
             ? `Loslassen, um zu „${esc(
                 state.spaces.find((s) => s.id === (state.dropTarget ?? state.current?.id))?.name ?? "",
-              )}“ hinzuzufügen<small>Nur der Pfad wird gespeichert. Nichts wird verschoben.</small>`
+              )}“ hinzuzufügen<small>Nur Pfad bzw. Link wird gespeichert. Nichts wird verschoben.</small>`
             : `Zuerst einen Space wählen oder auf einen Space links ziehen`
         }
       </div>
@@ -1058,7 +1099,7 @@ app.addEventListener("click", async (ev) => {
       return refresh();
     }
     case "open":
-      return void guard(api.openPath(row!.dataset.path!));
+      return openItem(row!.dataset.path!);
     case "copy":
       return copyFiles([row!.dataset.path!]);
     case "copy-path":
@@ -1128,7 +1169,7 @@ app.addEventListener("click", async (ev) => {
 app.addEventListener("dblclick", (ev) => {
   const row = (ev.target as HTMLElement).closest<HTMLElement>(".item");
   if (!row || (ev.target as HTMLElement).closest("button, input, textarea, form")) return;
-  if (!row.classList.contains("missing")) void guard(api.openPath(row.dataset.path!));
+  if (!row.classList.contains("missing")) openItem(row.dataset.path!);
 });
 
 app.addEventListener("submit", async (ev) => {
@@ -1253,14 +1294,20 @@ app.addEventListener("focusout", (ev) => {
   }
 });
 
-// Native drag & drop from Explorer. Dropping onto a space in the sidebar adds it there.
+// Drag & drop of files/folders from Explorer and links from a browser (see src-tauri/src/dragdrop.rs).
+// Dropping onto a space in the sidebar adds it there.
 function spaceAt(pos: { x: number; y: number }): string | null {
   const r = window.devicePixelRatio || 1;
   const el = document.elementFromPoint(pos.x / r, pos.y / r)?.closest<HTMLElement>("[data-drop-space]");
   return el?.dataset.dropSpace ?? null;
 }
 
-void getCurrentWebview().onDragDropEvent(async (ev) => {
+type DragEvent =
+  | { type: "enter" | "over"; position: { x: number; y: number } }
+  | { type: "drop"; position: { x: number; y: number }; paths: string[]; links: WebLink[] }
+  | { type: "leave" };
+
+void listen<DragEvent>("onespace://drag-drop", async (ev) => {
   const p = ev.payload;
   if (p.type === "enter" || p.type === "over") {
     const target = spaceAt(p.position);
@@ -1275,7 +1322,8 @@ void getCurrentWebview().onDragDropEvent(async (ev) => {
     state.dropTarget = null;
     render();
     if (!target) return toast("Bitte zuerst einen Space wählen oder anlegen.", "err");
-    await addToSpace(target, p.paths);
+    if (p.paths.length) await addToSpace(target, p.paths);
+    else await addLinksToSpace(target, p.links);
   } else {
     state.dragging = false;
     state.dropTarget = null;

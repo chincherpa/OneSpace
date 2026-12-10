@@ -36,9 +36,11 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Kind {
     File,
     Folder,
+    /// A web page; `path` holds its http(s) URL.
+    Link,
 }
 
-/// A reference to something on disk. The original is never touched.
+/// A reference to something on disk, or a web link. The original is never touched.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
@@ -228,6 +230,14 @@ mod tests {
             "items":[{"id":"i","path":"C:\\x","kind":"file","addedAt":0}]}]}"##;
         let data: Data = serde_json::from_str(json).unwrap();
         assert!(data.spaces[0].items[0].tags.is_empty());
+    }
+
+    #[test]
+    fn links_roundtrip() {
+        let json = r##"{"id":"i","path":"https://example.com/a","kind":"link","label":"Seite","addedAt":0}"##;
+        let item: Item = serde_json::from_str(json).unwrap();
+        assert_eq!(item.kind, Kind::Link);
+        assert!(serde_json::to_string(&item).unwrap().contains(r#""kind":"link""#));
     }
 
     #[test]

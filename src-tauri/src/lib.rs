@@ -1,4 +1,6 @@
 mod clipboard;
+mod dragdrop;
+mod links;
 mod net;
 mod store;
 
@@ -7,6 +9,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use store::{normalize_tags, now_ms, read_data, write_data, Error, Item, Kind, Result, Settings, Space, Store};
+use links::WebLink;
 use tauri::{AppHandle, Manager, State};
 
 type AppStore = Mutex<Store>;
@@ -180,6 +183,22 @@ fn location_of(path: &str) -> (String, bool) {
 }
 
 fn view_item(item: &Item) -> ItemView {
+    if item.kind == Kind::Link {
+        return ItemView {
+            id: item.id.clone(),
+            path: item.path.clone(),
+            kind: item.kind,
+            name: links::host(&item.path),
+            label: item.label.clone(),
+            note: item.note.clone(),
+            tags: item.tags.clone(),
+            added_at: item.added_at,
+            extension: String::new(),
+            location: "Web".into(),
+            network: false,
+            parent: item.path.clone(),
+        };
+    }
     let p = Path::new(&item.path);
     let name = p
         .file_name()
@@ -334,6 +353,38 @@ async fn add_paths(st: State<'_, AppStore>, space_id: String, paths: Vec<String>
                 res.added += 1;
             }
         }
+    }
+    if res.added > 0 {
+        store.save()?;
+    }
+    Ok(res)
+}
+
+/// Adds web links (http/https only). The page title, if known, becomes the label.
+/// Nothing is fetched from the web.
+#[tauri::command]
+fn add_links(st: State<AppStore>, space_id: String, links: Vec<WebLink>) -> Result<AddResult> {
+    let mut store = lock(&st)?;
+    let s = store.space_mut(&space_id)?;
+    let mut res = AddResult { added: 0, duplicates: 0, missing: vec![], offline: vec![] };
+    let mut seen: std::collections::HashSet<String> =
+        s.items.iter().filter(|i| i.kind == Kind::Link).map(|i| i.path.clone()).collect();
+    for l in links {
+        let Some(url) = links::web_url(&l.url) else { continue };
+        if !seen.insert(url.clone()) {
+            res.duplicates += 1;
+            continue;
+        }
+        s.items.push(Item {
+            id: uuid::Uuid::new_v4().to_string(),
+            kind: Kind::Link,
+            path: url,
+            label: l.title.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
+            note: String::new(),
+            tags: vec![],
+            added_at: now_ms(),
+        });
+        res.added += 1;
     }
     if res.added > 0 {
         store.save()?;
@@ -571,7 +622,11 @@ async fn space_health(st: State<'_, AppStore>) -> Result<Vec<SpaceHealth>> {
         .data
         .spaces
         .iter()
-        .map(|s| (s.id.clone(), s.items.iter().map(|i| i.path.clone()).collect()))
+        .map(|s| {
+            // Links are never checked: they cannot go missing like a file.
+            let paths = s.items.iter().filter(|i| i.kind != Kind::Link).map(|i| i.path.clone()).collect();
+            (s.id.clone(), paths)
+        })
         .collect();
     blocking(move || {
         let all: Vec<String> = spaces.iter().flat_map(|(_, p)| p.iter().cloned()).collect();
@@ -631,6 +686,13 @@ async fn open_path(path: String) -> Result<()> {
     .await?
 }
 
+/// Opens a stored web link in the default browser. Only http(s) URLs are opened.
+#[tauri::command]
+async fn open_url(url: String) -> Result<()> {
+    let url = links::web_url(&url).ok_or_else(|| Error::Other(format!("Kein gültiger Weblink: {url}")))?;
+    blocking(move || tauri_plugin_opener::open_url(&url, None::<&str>).map_err(|e| Error::Other(e.to_string()))).await?
+}
+
 #[tauri::command]
 async fn reveal_path(path: String) -> Result<()> {
     blocking(move || {
@@ -683,6 +745,9 @@ pub fn run() {
             };
             app.manage::<AppStore>(Mutex::new(store));
             app.manage(Config { settings_file, default_data_file, startup_warning: Mutex::new(warning) });
+            if let Some(w) = app.get_webview_window("main") {
+                dragdrop::install(&w)?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -692,6 +757,7 @@ pub fn run() {
             update_space,
             delete_space,
             add_paths,
+            add_links,
             remove_item,
             update_item,
             relink_item,
@@ -703,6 +769,7 @@ pub fn run() {
             copy_files,
             copy_paths,
             open_path,
+            open_url,
             reveal_path,
             open_location,
             storage_info,

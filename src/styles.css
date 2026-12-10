@@ -334,3 +334,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
 .chevron { width: 14px; height: 14px; fill: none; stroke: var(--muted); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; transform: rotate(90deg); transition: transform .12s; }
 .group.collapsed .chevron { transform: none; }
 .group.collapsed .group-header { margin-bottom: 0; }
+
+/* web links */
+.icon.link { background: color-mix(in srgb, #0f8f8a 14%, transparent); }
+.icon.link svg { width: 20px; height: 20px; fill: none; stroke: #0f8f8a; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }

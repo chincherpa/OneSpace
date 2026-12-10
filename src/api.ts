@@ -1,6 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type Kind = "file" | "folder";
+/** `link`: a web page; its `path` is the http(s) URL. */
+export type Kind = "file" | "folder" | "link";
+
+/** A link dropped from a browser; `title` if the browser provided the page title. */
+export interface WebLink {
+  url: string;
+  title: string | null;
+}
 
 export interface SpaceSummary {
   id: string;
@@ -97,6 +104,7 @@ export const api = {
     invoke<void>("update_space", { id, ...patch }),
   deleteSpace: (id: string) => invoke<void>("delete_space", { id }),
   addPaths: (spaceId: string, paths: string[]) => invoke<AddResult>("add_paths", { spaceId, paths }),
+  addLinks: (spaceId: string, links: WebLink[]) => invoke<AddResult>("add_links", { spaceId, links }),
   removeItem: (spaceId: string, itemId: string) => invoke<void>("remove_item", { spaceId, itemId }),
   updateItem: (spaceId: string, itemId: string, patch: { label?: string; note?: string; tags?: string[] }) =>
     invoke<void>("update_item", { spaceId, itemId, ...patch }),
@@ -108,6 +116,8 @@ export const api = {
   probe: (paths: string[]) => invoke<Probe[]>("probe", { paths }),
   spaceHealth: () => invoke<SpaceHealth[]>("space_health"),
   openPath: (path: string) => invoke<void>("open_path", { path }),
+  /** Opens an http(s) link in the default browser. */
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
   revealPath: (path: string) => invoke<void>("reveal_path", { path }),
   /** Opens the (nearest existing) folder of a missing item; reconnects network drives. */
   openLocation: (path: string) => invoke<void>("open_location", { path }),

@@ -2517,6 +2517,9 @@ dependencies = [
  "tauri-plugin-opener",
  "thiserror 2.0.21",
  "uuid",
+ "webview2-com",
+ "windows",
+ "windows-core",
  "windows-sys 0.61.2",
 ]
 

@@ -10,6 +10,7 @@ export interface FileCategory {
 
 export const CATEGORIES: FileCategory[] = [
   { id: "folder", label: "Ordner", color: "#e8b84a", extensions: [] },
+  { id: "link", label: "Weblinks", color: "#0f8f8a", extensions: [] },
   {
     id: "document",
     label: "Dokumente",
@@ -66,10 +67,12 @@ export const CATEGORIES: FileCategory[] = [
 const BY_EXT = new Map<string, FileCategory>();
 for (const c of CATEGORIES) for (const e of c.extensions) BY_EXT.set(e, c);
 const FOLDER = CATEGORIES[0];
+const LINK = CATEGORIES[1];
 const OTHER = CATEGORIES[CATEGORIES.length - 1];
 
 export function categoryOf(item: Pick<ItemView, "kind" | "extension">): FileCategory {
   if (item.kind === "folder") return FOLDER;
+  if (item.kind === "link") return LINK;
   return BY_EXT.get(item.extension.toLowerCase()) ?? OTHER;
 }
 
